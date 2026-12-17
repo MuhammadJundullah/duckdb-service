@@ -40,6 +40,7 @@ async def lifespan(app: FastAPI):
         ATTACH {env('ICEBERG_WAREHOUSE')} AS lake (
             TYPE iceberg,
             ENDPOINT {env('ICEBERG_REST_URI')},
+            AUTHORIZATION_TYPE 'none',
             ACCESS_DELEGATION_MODE 'none'
         )
     """)
