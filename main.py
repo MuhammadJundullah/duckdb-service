@@ -5,6 +5,7 @@ import duckdb
 
 from fastapi import FastAPI, Header, HTTPException
 from contextlib import asynccontextmanager
+from fastapi.middleware.cors import CORSMiddleware
 
 lock = threading.Lock()
 
@@ -57,6 +58,16 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="DuckDB Query Service",
     lifespan=lifespan
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "https://duckdb-studio.vercel.app"
+    ],
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "X-API-Key"],
 )
 
 
