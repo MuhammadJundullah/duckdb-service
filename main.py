@@ -2,6 +2,8 @@ import os
 import secrets
 import threading
 import duckdb
+import traceback
+from fastapi.encoders import jsonable_encoder
 
 from fastapi import FastAPI, Header, HTTPException
 from contextlib import asynccontextmanager
@@ -81,17 +83,31 @@ def authenticate(api_key):
 
 
 def execute(sql, params=None):
-    with lock:
-        conn = app.state.conn
-        result = conn.execute(sql, params or [])
-        columns = [col[0] for col in result.description]
-        rows = result.fetchall()
+    try:
+        with lock:
+            conn = app.state.conn
 
-        return {
-            "columns": columns,
-            "rows": rows,
-            "row_count": len(rows)
-        }
+            print(f"Executing SQL: {sql}", flush=True)
+
+            result = conn.execute(sql, params or [])
+            columns = [col[0] for col in result.description]
+            rows = result.fetchall()
+
+            print(f"Fetched {len(rows)} rows", flush=True)
+
+            return jsonable_encoder({
+                "columns": columns,
+                "rows": rows,
+                "row_count": len(rows)
+            })
+
+    except Exception as e:
+        traceback.print_exc()
+
+        raise HTTPException(
+            status_code=500,
+            detail="Query execution failed. Check server logs."
+        )
 
 
 @app.get("/health")
