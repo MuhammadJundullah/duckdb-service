@@ -4,6 +4,7 @@ import threading
 import duckdb
 import traceback
 from fastapi.encoders import jsonable_encoder
+from pydantic import BaseModel, Field
 
 from fastapi import FastAPI, Header, HTTPException
 from contextlib import asynccontextmanager
@@ -106,13 +107,56 @@ def execute(sql, params=None):
 
         raise HTTPException(
             status_code=500,
-            detail="Query execution failed. Check server logs."
+            detail=f"Query execution failed: {e}"
         )
+
+
+class QueryRequest(BaseModel):
+    sql: str = Field(min_length=1, max_length=100_000)
+
+
+def validate_read_only(sql):
+    """The browser is a query console, so do not expose write access here."""
+    statement = sql.strip().rstrip(";").strip()
+    if not statement:
+        raise HTTPException(status_code=400, detail="SQL query cannot be empty.")
+
+    # DuckDB supports comments before a statement. Remove them before checking
+    # the first keyword; this is only a guardrail, not a SQL parser.
+    while statement.startswith("--"):
+        newline = statement.find("\n")
+        if newline == -1:
+            raise HTTPException(status_code=400, detail="SQL query cannot be empty.")
+        statement = statement[newline + 1:].lstrip()
+
+    first_keyword = statement.split(None, 1)[0].upper()
+    allowed = {"SELECT", "WITH", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "SUMMARIZE"}
+    if first_keyword not in allowed:
+        raise HTTPException(
+            status_code=400,
+            detail="Only read-only SQL is allowed (SELECT, WITH, SHOW, DESCRIBE, EXPLAIN)."
+        )
+
+    return statement
 
 
 @app.get("/health")
 def health():
     return {"status": "healthy"}
+
+
+@app.post("/query")
+def query(
+    request: QueryRequest,
+    x_api_key: str = Header(default="")
+):
+    authenticate(x_api_key)
+    sql = validate_read_only(request.sql)
+    result = execute(sql)
+    # Returning the normalized SQL makes it possible for the frontend to tie
+    # the displayed result to the exact query that produced it.
+    result["sql"] = sql
+    return result
 
 
 @app.get("/tables")
