@@ -63,13 +63,12 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "https://duckdb-studio.vercel.app"
+        "https://duckdb-frontend.netlify.app"
     ],
     allow_credentials=False,
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type", "X-API-Key"],
 )
-
 
 def authenticate(api_key):
     if not secrets.compare_digest(
