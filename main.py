@@ -1,4 +1,5 @@
 import os
+import re
 import secrets
 import threading
 import duckdb
@@ -70,7 +71,7 @@ app.add_middleware(
     ],
     allow_credentials=False,
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "X-API-Key"],
+    allow_headers=["Content-Type", "X-API-Key", "X-SQL-Write-Key"],
 )
 
 def authenticate(api_key):
@@ -88,11 +89,9 @@ def execute(sql, params=None):
         with lock:
             conn = app.state.conn
 
-            print(f"Executing SQL: {sql}", flush=True)
-
             result = conn.execute(sql, params or [])
-            columns = [col[0] for col in result.description]
-            rows = result.fetchall()
+            columns = [col[0] for col in result.description or []]
+            rows = result.fetchall() if columns else []
 
             print(f"Fetched {len(rows)} rows", flush=True)
 
@@ -115,29 +114,36 @@ class QueryRequest(BaseModel):
     sql: str = Field(min_length=1, max_length=100_000)
 
 
-def validate_read_only(sql):
-    """The browser is a query console, so do not expose write access here."""
-    statement = sql.strip().rstrip(";").strip()
-    if not statement:
-        raise HTTPException(status_code=400, detail="SQL query cannot be empty.")
+def validate_query(sql, write_key):
+    # All editor requests share one connection. Protect the entire editor
+    # when writes are enabled, including queries that can inspect session state.
+    expected = os.environ.get("SQL_WRITE_KEY", "").strip()
+    if expected and not secrets.compare_digest(write_key.encode(), expected.encode()):
+        raise HTTPException(403, "Masukkan SQL write key yang benar untuk Run SQL.")
 
-    # DuckDB supports comments before a statement. Remove them before checking
-    # the first keyword; this is only a guardrail, not a SQL parser.
-    while statement.startswith("--"):
-        newline = statement.find("\n")
-        if newline == -1:
-            raise HTTPException(status_code=400, detail="SQL query cannot be empty.")
-        statement = statement[newline + 1:].lstrip()
+    try:
+        statements = duckdb.extract_statements(sql)
+    except duckdb.Error as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if len(statements) != 1:
+        raise HTTPException(400, "Jalankan satu perintah SQL setiap kali.")
 
-    first_keyword = statement.split(None, 1)[0].upper()
-    allowed = {"SELECT", "WITH", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "SUMMARIZE"}
-    if first_keyword not in allowed:
-        raise HTTPException(
-            status_code=400,
-            detail="Only read-only SQL is allowed (SELECT, WITH, SHOW, DESCRIBE, EXPLAIN)."
-        )
-
-    return statement
+    kind = statements[0].type.name
+    if kind == "SELECT":
+        return
+    if not expected:
+        # EXPLAIN ANALYZE actually runs its argument.
+        if kind == "EXPLAIN":
+            match = re.match(r"EXPLAIN\s+(?:ANALYZE\s+)?(.+)", sql, re.I | re.S)
+            try:
+                inner = duckdb.extract_statements(match[1]) if match else []
+            except duckdb.Error:
+                inner = []
+            if len(inner) == 1 and inner[0].type.name == "SELECT":
+                return
+        raise HTTPException(403, "Atur SQL_WRITE_KEY di Railway untuk mengaktifkan mode tulis.")
+    if kind not in {"CREATE", "ALTER", "DROP", "INSERT", "UPDATE", "DELETE", "MERGE_INTO", "EXPLAIN"}:
+        raise HTTPException(400, f"Perintah {kind} tidak didukung di editor.")
 
 
 @app.get("/health")
@@ -148,10 +154,12 @@ def health():
 @app.post("/query")
 def query(
     request: QueryRequest,
-    x_api_key: str = Header(default="")
+    x_api_key: str = Header(default=""),
+    x_sql_write_key: str = Header(default="")
 ):
     authenticate(x_api_key)
-    sql = validate_read_only(request.sql)
+    sql = request.sql.strip()
+    validate_query(sql, x_sql_write_key)
     result = execute(sql)
     # Returning the normalized SQL makes it possible for the frontend to tie
     # the displayed result to the exact query that produced it.
