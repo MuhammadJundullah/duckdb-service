@@ -44,6 +44,7 @@ async def lifespan(app: FastAPI):
     conn.execute(f"""
         ATTACH {env('ICEBERG_WAREHOUSE')} AS lake (
             TYPE iceberg,
+            READ_WRITE,
             ENDPOINT {env('ICEBERG_REST_URI')},
             AUTHORIZATION_TYPE 'none',
             ACCESS_DELEGATION_MODE 'none'
