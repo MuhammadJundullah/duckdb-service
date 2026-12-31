@@ -41,10 +41,12 @@ async def lifespan(app: FastAPI):
         )
     """)
 
+    # DuckDB otherwise treats an s3:// warehouse URI as a read-only remote file.
+    read_only = not os.environ.get("SQL_WRITE_KEY", "").strip()
     conn.execute(f"""
         ATTACH {env('ICEBERG_WAREHOUSE')} AS lake (
             TYPE iceberg,
-            READ_WRITE,
+            READ_ONLY {read_only},
             ENDPOINT {env('ICEBERG_REST_URI')},
             AUTHORIZATION_TYPE 'none',
             ACCESS_DELEGATION_MODE 'none'
@@ -53,7 +55,10 @@ async def lifespan(app: FastAPI):
 
     app.state.conn = conn
 
-    print("DuckDB connected to Iceberg!")
+    readonly = conn.execute(
+        "SELECT readonly FROM duckdb_databases() WHERE database_name = 'lake'"
+    ).fetchone()[0]
+    print(f"DuckDB {duckdb.__version__} connected to Iceberg: lake readonly={readonly}")
 
     yield
 
